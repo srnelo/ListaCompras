@@ -1,0 +1,995 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Nozes Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'primary-dark': '#0f172a', /* Slate 900 */
+                        'secondary-dark': '#1e293b', /* Slate 800 */
+                        'card-dark': '#334155', /* Slate 700 */
+                        'accent': '#60a5fa', /* Blue 400 */
+                        'accent-hover': '#3b82f6',
+                        'success': '#10b981', /* Emerald 500 */
+                        'danger': '#ef4444', /* Red 500 */
+                        'text-light': '#f8fafc', /* Slate 50 */
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Estilos globais para tema escuro e fontes */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: theme('colors.primary-dark');
+            color: theme('colors.text-light');
+            min-height: 10vh;
+        }
+        .scroll-container {
+            overflow-y: auto;
+            /* Ajuste para caber o header (p-4 + margin) */
+            max-height: calc(100vh - 80px); 
+        }
+    </style>
+</head>
+<body class="selection:bg-accent selection:text-primary-dark">
+
+    <!-- Cabeçalho Fixo (Título Fixo - Selector de Anos Removido) -->
+    <header class="sticky top-0 z-10 bg-secondary-dark p-4 shadow-xl flex items-center justify-between">
+        <!-- O título "Nozes" está em cor clara (text-text-light) conforme solicitado -->
+        <h1 class="text-3xl font-bold flex items-center text-text-light">
+            Nozes
+        </h1>
+    </header>
+
+    <!-- Content Area -->
+    <main id="app-container" class="p-4 sm:p-6 lg:p-8 scroll-container">
+        <!-- O conteúdo será injetado aqui (Dashboard, Lista ou Calendário) -->
+    </main>
+
+    <!-- Modal Universal (para Calendário, Confirmação e Input) -->
+    <div id="app-modal" class="fixed inset-0 bg-black bg-opacity-75 hidden items-center justify-center z-50 p-4 transition-opacity duration-300 opacity-0" aria-modal="true" role="dialog">
+        <div class="bg-card-dark p-6 rounded-xl shadow-2xl w-full max-w-md transform transition-all duration-300 scale-95" id="modal-content-area">
+            <!-- Conteúdo injetado por JS (openEventModal, showGenericModal ou showInputModal) -->
+            <h3 class="text-xl font-semibold text-accent mb-4">Modal Content</h3>
+            <p>Loading...</p>
+        </div>
+    </div>
+
+    <script>
+        // Objeto principal para gerir o estado e a lógica da aplicação
+        const NozesApp = {
+            // Estado
+            users: ['Nelo', 'Beta', 'Gil', 'Iva', 'Lina'],
+            userColors: {
+                // ALTERAÇÃO: Nelo em vermelho e Beta em verde
+                'Nelo': 'bg-red-600 hover:bg-red-700', 
+                'Beta': 'bg-green-600 hover:bg-green-700', 
+                'Gil': 'bg-yellow-500 hover:bg-yellow-600',
+                'Iva': 'bg-pink-500 hover:bg-pink-600',
+                'Lina': 'bg-indigo-500 hover:bg-indigo-600',
+            },
+            state: {
+                currentView: 'dashboard', // 'dashboard', 'shoppingList', 'calendar'
+                activeUser: null,
+                activeDate: null, // YYYY-MM-DD
+                modalTargetUser: null, // NOVO: Utilizador alvo para edição de modal (usado quando editamos do Dashboard)
+                activeYear: new Date().getFullYear(),
+                activeMonth: new Date().getMonth(), // 0-11
+                activeShoppingCategoryFilter: 'all', // Filtro ativo para a lista de compras
+                tempModalAction: null, // Para guardar a função de callback do modal
+                modalType: 'calendar', // 'calendar', 'confirm', 'input'
+            },
+
+            // Estruturas de Dados
+            shoppingList: [], // { id, text, completed, category, subcategory }
+            calendarEvents: {}, // { 'Nelo': { 'YYYY-MM-DD': 'Evento' } }
+            
+            // NOVO: Estrutura hierárquica para categorias, subcategorias e produtos
+            categories: [], 
+            
+            // --- Lógica de Persistência (Local Storage) ---
+
+            loadData(key, defaultValue) {
+                const data = localStorage.getItem(key);
+                try {
+                    return data ? JSON.parse(data) : defaultValue;
+                } catch (e) {
+                    console.error("Erro ao carregar dados:", e);
+                    return defaultValue;
+                }
+            },
+
+            saveData(key, data) {
+                try {
+                    localStorage.setItem(key, JSON.stringify(data));
+                } catch (e) {
+                    console.error("Erro ao guardar dados:", e);
+                }
+            },
+
+            // --- Lógica de Inicialização ---
+
+            init() {
+                this.shoppingList = this.loadData('nozes_shopping_list', []);
+                this.calendarEvents = this.loadData('nozes_calendar_events', this.getMockEvents()); // Carrega Mock se não houver dados
+                this.categories = this.loadData('nozes_categories', this.getDefaultCategories());
+
+                this.render();
+            },
+            
+            // MOCK DATA para demonstrar Próximos Eventos
+            getMockEvents() {
+                const today = new Date();
+                const todayStr = today.toISOString().slice(0, 10);
+                const tomorrow = new Date(today);
+                tomorrow.setDate(today.getDate() + 1);
+                const tomorrowStr = tomorrow.toISOString().slice(0, 10);
+
+                const nextWeek = new Date(today);
+                nextWeek.setDate(today.getDate() + 7);
+                const nextWeekStr = nextWeek.toISOString().slice(0, 10);
+
+                return {
+                    'Nelo': {
+                        [todayStr]: 'Reunião de orçamento (HOJE)',
+                        [tomorrowStr]: 'Ir buscar a fatura do gás',
+                    },
+                    'Beta': {
+                        [nextWeekStr]: 'Jantar de aniversário da Tia Maria',
+                    },
+                    'Gil': {
+                         // Um evento no passado para testar a filtragem (não deve aparecer)
+                        '2024-01-01': 'Evento Antigo', 
+                    }
+                };
+            },
+
+            getDefaultCategories() {
+                return [
+                    { 
+                        name: 'Mercearia', 
+                        subcategories: [
+                            { name: 'Enlatados', products: ['Atum', 'Feijão', 'Milho'] },
+                            { name: 'Cereais', products: ['Pão', 'Arroz', 'Massa'] }
+                        ] 
+                    },
+                    { 
+                        name: 'Limpeza', 
+                        subcategories: [
+                            { name: 'Chão', products: ['Detergente Chão', 'Lixívia'] },
+                            { name: 'Roupa', products: ['Amaciador', 'Cápsulas Máquina'] }
+                        ] 
+                    },
+                    { 
+                        name: 'Geral', // Categoria de fallback
+                        subcategories: [
+                            { name: 'Diversos', products: ['Pilha AA', 'Lâmpada'] }
+                        ] 
+                    }
+                ];
+            },
+
+
+            // --- Lógica de Gestão de Categorias, Subcategorias e Produtos ---
+
+            saveCategories() {
+                this.saveData('nozes_categories', this.categories);
+            },
+
+            // --- Categoria Principal ---
+            addCategoryFromInput() {
+                const input = document.getElementById('new-category-input');
+                const name = input.value.trim();
+                const sanitizedName = name.charAt(0).toUpperCase() + name.slice(1).toLowerCase(); // Capitalize first letter
+
+                if (name && !this.categories.map(c => c.name.toLowerCase()).includes(sanitizedName.toLowerCase())) {
+                    this.categories.push({ 
+                        name: sanitizedName, 
+                        subcategories: [{ name: 'Diversos', products: [] }] // Subcategoria padrão
+                    });
+                    this.saveCategories();
+                    input.value = '';
+                    this.render();
+                } else if (name) {
+                    this.showGenericModal('Aviso', `A categoria "${name}" já existe ou é inválida.`, () => {}, 'Acknowledge');
+                }
+            },
+            
+            deleteCategory(categoryName) {
+                if (categoryName === 'Geral') {
+                    this.showGenericModal('Aviso', "A categoria 'Geral' é obrigatória e não pode ser eliminada.", () => {}, 'Acknowledge');
+                    return;
+                }
+
+                this.showGenericModal(
+                    'Confirmar Eliminação',
+                    `Tem a certeza que deseja eliminar a categoria "${categoryName}"? Todos os itens e produtos serão perdidos.`,
+                    () => {
+                        this.categories = this.categories.filter(cat => cat.name !== categoryName);
+                        this.saveCategories();
+                        this.render(); 
+                    },
+                    'Confirm'
+                );
+            },
+
+            // --- Subcategoria (Refatorado para usar Modal de Input) ---
+            addSubcategory(categoryName) {
+                const cat = this.categories.find(c => c.name === categoryName);
+                if (!cat) return;
+
+                this.showInputModal(
+                    `Adicionar Subcategoria`, 
+                    `Nome da nova Subcategoria...`, 
+                    (newSubName) => {
+                        if (!newSubName) return; 
+                        
+                        const sanitizedSubName = newSubName.charAt(0).toUpperCase() + newSubName.slice(1).toLowerCase();
+
+                        if (!cat.subcategories.map(s => s.name.toLowerCase()).includes(sanitizedSubName.toLowerCase())) {
+                            cat.subcategories.push({ name: sanitizedSubName, products: [] });
+                            this.saveCategories();
+                            this.render();
+                        } else {
+                            this.showGenericModal('Aviso', `A subcategoria "${sanitizedSubName}" já existe.`, () => {}, 'Acknowledge');
+                        }
+                    },
+                    '',
+                    `Para a Categoria: ${categoryName}`
+                );
+            },
+            
+            deleteSubcategory(categoryName, subcategoryName) {
+                const cat = this.categories.find(c => c.name === categoryName);
+                if (!cat) return;
+
+                if (categoryName === 'Geral' && subcategoryName === 'Diversos') {
+                    this.showGenericModal('Aviso', "A subcategoria 'Geral/Diversos' é obrigatória e não pode ser eliminada.", () => {}, 'Acknowledge');
+                    return;
+                }
+
+                this.showGenericModal(
+                    'Confirmar Eliminação',
+                    `Tem a certeza que deseja eliminar a subcategoria "${subcategoryName}" de ${categoryName}? Todos os produtos serão perdidos.`,
+                    () => {
+                        cat.subcategories = cat.subcategories.filter(sub => sub.name !== subcategoryName);
+                        this.saveCategories();
+                        this.render();
+                    },
+                    'Confirm'
+                );
+            },
+
+            // --- Produto (Refatorado para usar Modal de Input) ---
+            addProduct(categoryName, subcategoryName) {
+                const cat = this.categories.find(c => c.name === categoryName);
+                const subcat = cat?.subcategories.find(s => s.name === subcategoryName);
+                if (!subcat) return;
+
+                this.showInputModal(
+                    `Adicionar Produto`,
+                    `Nome do novo Produto...`,
+                    (newProductName) => {
+                        if (!newProductName) return;
+                        
+                        const sanitizedProductName = newProductName.charAt(0).toUpperCase() + newProductName.slice(1).toLowerCase();
+
+                        if (!subcat.products.map(p => p.toLowerCase()).includes(sanitizedProductName.toLowerCase())) {
+                            subcat.products.push(sanitizedProductName);
+                            this.saveCategories();
+                            this.render();
+                        } else {
+                            this.showGenericModal('Aviso', `O produto "${sanitizedProductName}" já existe.`, () => {}, 'Acknowledge');
+                        }
+                    },
+                    '',
+                    `Para Subcategoria: ${categoryName}/${subcategoryName}`
+                );
+            },
+            
+            deleteProduct(categoryName, subcategoryName, productName) {
+                const cat = this.categories.find(c => c.name === categoryName);
+                const subcat = cat?.subcategories.find(s => s.name === subcategoryName);
+                if (!subcat) return;
+
+                this.showGenericModal(
+                    'Confirmar Eliminação',
+                    `Tem a certeza que deseja eliminar o produto "${productName}"?`,
+                    () => {
+                        subcat.products = subcat.products.filter(p => p !== productName);
+                        this.saveCategories();
+                        this.render();
+                    },
+                    'Confirm'
+                );
+            },
+            
+            // --- Adicionar Produto à Lista de Compras ---
+            addShoppingItemFromCategory(categoryName, subcategoryName, productName) {
+                const newItem = {
+                    id: Date.now(),
+                    text: productName,
+                    completed: false,
+                    category: categoryName,
+                    subcategory: subcategoryName
+                };
+                // Previne duplicados ativos na lista
+                const isDuplicate = this.shoppingList.some(item => 
+                    item.text === productName && 
+                    !item.completed
+                );
+                
+                if (isDuplicate) {
+                    this.showGenericModal('Aviso', `"${productName}" já está na lista de compras.`, () => {}, 'Acknowledge');
+                    return;
+                }
+
+                this.shoppingList.unshift(newItem); // Adicionar no início
+                this.saveData('nozes_shopping_list', this.shoppingList);
+                
+                // REQUISIÇÃO ATENDIDA: NENHUMA MENSAGEM DE SUCESSO AQUI
+                this.render(); 
+            },
+
+
+            // --- Lógica de Estado e Navegação ---
+
+            // Função simplificada (apenas atualiza o estado interno, pois o seletor foi removido)
+            setYear(year) {
+                this.state.activeYear = year;
+                this.render();
+            },
+
+            setView(view, user = null) {
+                this.state.currentView = view;
+                this.state.activeUser = user;
+
+                if (view === 'calendar' && user) {
+                    this.state.activeMonth = new Date().getMonth();
+                }
+                
+                if (view !== 'shoppingList') {
+                     this.state.activeShoppingCategoryFilter = 'all';
+                }
+
+                this.render();
+            },
+
+            render() {
+                const container = document.getElementById('app-container');
+                if (!container) return;
+
+                switch (this.state.currentView) {
+                    case 'shoppingList':
+                        container.innerHTML = this.renderShoppingListView();
+                        this.attachShoppingListListeners();
+                        break;
+                    case 'calendar':
+                        container.innerHTML = this.renderCalendarView();
+                        this.renderCalendarGrid();
+                        break;
+                    case 'dashboard':
+                    default:
+                        container.innerHTML = this.renderDashboardView();
+                        break;
+                }
+            },
+
+            // --- Renderização de Vistas (Dashboard, Lista de Compras, Calendário) ---
+
+            renderDashboardView() {
+                const userButtons = this.users.map(user => `
+                    <button onclick="NozesApp.setView('calendar', '${user}')"
+                        class="${this.userColors[user]} text-text-light font-extrabold py-8 px-4 rounded-xl shadow-lg transform transition duration-300 hover:scale-105 active:scale-95 text-xl w-full">
+                        ${user}
+                    </button>
+                `).join('');
+
+                // Geração da Hierarquia de Categorias
+                const categoryHierarchy = this.categories.map(cat => `
+                    <div class="bg-card-dark p-4 rounded-xl shadow-md space-y-3">
+                        <!-- Categoria Principal -->
+                        <div class="flex justify-between items-center border-b border-secondary-dark pb-2">
+                            <h4 class="text-xl font-bold text-accent">${cat.name}</h4>
+                            <div class="space-x-2">
+                                <button onclick="NozesApp.addSubcategory('${cat.name}')" class="text-green-400 hover:text-green-500 transition duration-150" title="Adicionar Subcategoria">
+                                    <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20"><path d="M10 5a1 1 0 011 1v3h3a1 1 0 110 2h-3v3a1 1 0 11-2 0v-3H6a1 1 0 110-2h3V6a1 1 0 011-1z" clip-rule="evenodd" fill-rule="evenodd"></path></svg>
+                                </button>
+                                ${cat.name !== 'Geral' ? `
+                                <button onclick="NozesApp.deleteCategory('${cat.name}')" class="text-red-400 hover:text-red-500 transition duration-150" title="Eliminar Categoria">
+                                    <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20"><path clip-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm4 0a1 1 0 112 0v6a1 1 0 11-2 0V8z" fill-rule="evenodd"></path></svg>
+                                </button>` : ''}
+                            </div>
+                        </div>
+
+                        <!-- Lista de Subcategorias -->
+                        <div class="space-y-2 pl-3">
+                            ${cat.subcategories.map(subcat => `
+                                <div class="bg-secondary-dark p-3 rounded-lg shadow space-y-2">
+                                    <!-- Subcategoria -->
+                                    <div class="flex justify-between items-center">
+                                        <h5 class="text-base font-semibold text-text-light">${subcat.name}</h5>
+                                        <div class="space-x-2">
+                                            <button onclick="NozesApp.addProduct('${cat.name}', '${subcat.name}')" class="text-yellow-400 hover:text-yellow-500 transition duration-150" title="Adicionar Produto">
+                                                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path d="M10 5a1 1 0 011 1v3h3a1 1 0 110 2h-3v3a1 1 0 11-2 0v-3H6a1 1 0 110-2h3V6a1 1 0 011-1z" clip-rule="evenodd" fill-rule="evenodd"></path></svg>
+                                            </button>
+                                            ${(cat.name !== 'Geral' || subcat.name !== 'Diversos') ? `
+                                            <button onclick="NozesApp.deleteSubcategory('${cat.name}', '${subcat.name}')" class="text-red-400 hover:text-red-500 transition duration-150" title="Eliminar Subcategoria">
+                                                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path clip-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm4 0a1 1 0 112 0v6a1 1 0 11-2 0V8z" fill-rule="evenodd"></path></svg>
+                                            </button>` : ''}
+                                        </div>
+                                    </div>
+
+                                    <!-- Lista de Produtos -->
+                                    <div class="flex flex-wrap gap-2 pt-1 border-t border-card-dark">
+                                        ${subcat.products.map(product => `
+                                            <span class="flex items-center bg-card-dark text-text-light rounded-full pl-3 pr-1 py-1 text-sm shadow-inner transition duration-150 hover:bg-gray-600">
+                                                ${product}
+                                                <!-- Botão Adicionar à Lista (Requisito) -->
+                                                <button onclick="NozesApp.addShoppingItemFromCategory('${cat.name}', '${subcat.name}', '${product}')" 
+                                                        class="ml-2 text-success hover:text-green-400 p-1 rounded-full leading-none" title="Adicionar à Lista">
+                                                    <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path clip-rule="evenodd" d="M10 5a1 1 0 011 1v3h3a1 1 0 110 2h-3v3a1 1 0 11-2 0v-3H6a1 1 0 110-2h3V6a1 1 0 011-1z" fill-rule="evenodd"></path></svg>
+                                                </button>
+                                                <!-- Botão Eliminar Produto -->
+                                                <button onclick="NozesApp.deleteProduct('${cat.name}', '${subcat.name}', '${product}')" 
+                                                        class="ml-1 text-red-400 hover:text-red-500 p-1 rounded-full leading-none" title="Eliminar Produto">
+                                                    <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20"><path clip-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm4 0a1 1 0 112 0v6a1 1 0 11-2 0V8z" fill-rule="evenodd"></path></svg>
+                                                </button>
+                                            </span>
+                                        `).join('') || '<span class="text-gray-500 text-sm">Nenhum produto.</span>'}
+                                    </div>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+                `).join('');
+
+
+                return `
+                    <div class="max-w-5xl mx-auto space-y-8">
+                        <!-- Botão Lista de Compras -->
+                        <div class="pb-6">
+                            <button onclick="NozesApp.setView('shoppingList')"
+                                class="w-full bg-accent hover:bg-accent-hover text-primary-dark font-black py-4 rounded-xl shadow-xl transform transition duration-300 hover:scale-[1.01] active:scale-[0.99] text-2xl uppercase">
+                                🛒 Lista de Compras
+                            </button>
+                        </div>
+                        
+                        <!-- 5 Botões de Utilizador em Grid Responsivo -->
+                        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+                            ${userButtons}
+                        </div>
+
+                        <!-- Cartões de Eventos Futuros (COMUM) -->
+                        ${this.renderUpcomingEvents()}
+
+                        <!-- NOVO: Gestão de Categorias e Produtos (Lista Editável) -->
+                        <div class="mt-10 pt-8 border-t border-card-dark space-y-4">
+                            <!-- ALTERAÇÃO: Título em cor de destaque (text-accent) -->
+                            <h3 class="text-2xl font-bold text-accent">Gestão de Produtos e Categorias</h3>
+                            
+                            <!-- Formulário de Adição de Categoria Principal -->
+                            <div class="flex space-x-2 max-w-lg">
+                                <input type="text" id="new-category-input" placeholder="Adicionar Categoria Principal..." 
+                                    class="flex-1 bg-secondary-dark border border-gray-600 rounded-lg p-3 text-text-light focus:ring-accent focus:border-accent" 
+                                    onkeydown="if(event.key === 'Enter') { NozesApp.addCategoryFromInput(); }">
+                                <button onclick="NozesApp.addCategoryFromInput()" 
+                                    class="bg-green-500 hover:bg-green-600 text-text-light font-semibold rounded-lg px-4 py-3 transition duration-200 shadow-md active:scale-95">
+                                    Adicionar Cat.
+                                </button>
+                            </div>
+
+                            <!-- Hierarquia de Categorias e Produtos -->
+                            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                                ${this.categories.length > 0 ? categoryHierarchy : '<div class="text-gray-400 text-center py-8 col-span-full">Nenhuma categoria adicionada.</div>'}
+                            </div>
+                        </div>
+                    </div>
+                `;
+            },
+            
+            // --- Lógica de Eventos Futuros e Calendário ---
+            
+            getUpcomingEvents() {
+                const allEvents = [];
+                // CRUCIAL: Utiliza a string de hoje (YYYY-MM-DD) para filtrar. 
+                // Se o evento for hoje ou numa data futura, ele é incluído.
+                const todayStr = new Date().toISOString().slice(0, 10); 
+
+                for (const user of this.users) {
+                    const userEvents = this.calendarEvents[user] || {};
+                    for (const dateStr in userEvents) {
+                        const eventText = userEvents[dateStr];
+                        
+                        // O evento é visível se for HOJE (dateStr >= todayStr) e tiver conteúdo.
+                        if (dateStr >= todayStr && eventText.trim()) { 
+                            allEvents.push({
+                                user: user,
+                                date: dateStr,
+                                event: eventText,
+                                timestamp: new Date(dateStr).getTime()
+                            });
+                        }
+                    }
+                }
+                // Ordena por data
+                allEvents.sort((a, b) => a.timestamp - b.timestamp);
+                return allEvents.slice(0, 10); // Mostra os próximos 10
+            },
+
+            renderUpcomingEvents() {
+                const upcomingEvents = this.getUpcomingEvents();
+                
+                if (upcomingEvents.length === 0) {
+                    return `<div class="text-center text-gray-400 p-8 bg-secondary-dark rounded-xl mt-8 shadow-md">Não há eventos futuros agendados.</div>`;
+                }
+
+                const cards = upcomingEvents.map(event => {
+                    const [year, month, day] = event.date.split('-');
+                    const formattedDate = `${day}/${month}/${year}`;
+                    
+                    const colorClass = this.userColors[event.user].replace(/hover:bg-\w+-\d+/, ''); 
+
+                    return `
+                        <!-- onclick abre o modal de edição (CRIAÇÃO/EDIÇÃO) -->
+                        <div onclick="NozesApp.openEventModal('${event.date}', '${event.user}')"
+                            class="${colorClass} p-4 rounded-xl shadow-xl transition duration-150 text-white flex flex-col justify-between cursor-pointer hover:shadow-2xl active:scale-[0.99]">
+                            
+                            <div class="flex justify-between items-start mb-2">
+                                <span class="text-lg font-bold">${formattedDate}</span>
+                                <span class="text-sm font-semibold uppercase bg-black/20 px-2 py-0.5 rounded-full">${event.user}</span>
+                            </div>
+                            
+                            <!-- NOVO: Wrapper para o texto do evento e o botão de eliminar -->
+                            <div class="flex justify-between items-center w-full"> 
+                                <p class="break-words flex-1 pr-2">${event.event}</p>
+                                <!-- Botão de Eliminar (usa stopPropagation para não abrir o modal de edição) -->
+                                <button onclick="event.stopPropagation(); NozesApp.confirmDeleteEvent('${event.date}', '${event.user}')"
+                                        class="text-red-300 hover:text-red-500 p-1 rounded-full transition duration-150 active:scale-95" title="Eliminar Evento">
+                                    <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm4 0a1 1 0 112 0v6a1 1 0 11-2 0V8z" clip-rule="evenodd"></path></svg>
+                                </button>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+
+                return `
+                    <div class="mt-10">
+                        <!-- ALTERAÇÃO: Título em cor de destaque (text-accent) -->
+                        <h3 class="text-2xl font-bold text-accent mb-4">Próximos Eventos</h3>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            ${cards}
+                        </div>
+                    </div>
+                `;
+            },
+            
+            // NOVO: Confirmação para eliminação de evento (chamado do dashboard)
+            confirmDeleteEvent(dateStr, user) {
+                const dateParts = dateStr.split('-');
+                const formattedDate = `${dateParts[2]}/${dateParts[1]}/${dateParts[0]}`;
+
+                this.showGenericModal(
+                    'Eliminar Evento',
+                    `Tem a certeza que deseja eliminar o evento de ${user} agendado para ${formattedDate}?`,
+                    () => {
+                        this.deleteEvent(dateStr, user);
+                    },
+                    'Confirm'
+                );
+            },
+
+            // NOVO: Execução da eliminação de evento
+            deleteEvent(dateStr, user) {
+                if (this.calendarEvents[user] && this.calendarEvents[user][dateStr]) {
+                    delete this.calendarEvents[user][dateStr];
+                    this.saveData('nozes_calendar_events', this.calendarEvents);
+                    
+                    // Re-renderizar o dashboard para atualizar a lista de eventos futuros
+                    if (this.state.currentView === 'dashboard') {
+                        this.render(); 
+                    } else if (this.state.currentView === 'calendar' && this.state.activeUser === user) {
+                        this.renderCalendarGrid();
+                    }
+                }
+                this.hideModal();
+            },
+
+            renderCalendarView() {
+                const { activeUser, activeYear, activeMonth } = this.state;
+                const date = new Date(activeYear, activeMonth, 1);
+                const monthName = date.toLocaleString('pt-PT', { month: 'long' });
+
+                return `
+                    <div class="max-w-4xl mx-auto space-y-6">
+                        <button onclick="NozesApp.setView('dashboard')" class="text-accent hover:text-accent-hover flex items-center mb-6">
+                            <svg class="w-5 h-5 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
+                            Voltar ao Dashboard
+                        </button>
+
+                        <h2 class="text-3xl font-bold text-accent">Calendário de Edição de ${activeUser}</h2>
+
+                        <!-- Navegação do Calendário -->
+                        <div class="flex justify-between items-center bg-secondary-dark p-3 rounded-xl shadow-lg">
+                            <button onclick="NozesApp.changeMonth(-1)" class="p-2 text-text-light hover:text-accent transition duration-150 rounded-full active:scale-95">
+                                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path></svg>
+                            </button>
+                            <!-- ALTERAÇÃO: Nome do mês em text-text-light (Cor Clara) -->
+                            <h3 class="text-2xl font-semibold capitalize text-text-light">${monthName} ${activeYear}</h3>
+                            <button onclick="NozesApp.changeMonth(1)" class="p-2 text-text-light hover:text-accent transition duration-150 rounded-full active:scale-95">
+                                <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>
+                            </button>
+                        </div>
+
+                        <!-- Grid do Calendário (será preenchido por JS) -->
+                        <div id="calendar-grid-container">
+                            <!-- Injetado por renderCalendarGrid() -->
+                        </div>
+                    </div>
+                `;
+            },
+
+            renderCalendarGrid() {
+                const container = document.getElementById('calendar-grid-container');
+                if (!container) return;
+
+                const { activeYear, activeMonth, activeUser } = this.state;
+                const today = new Date();
+                const currentMonth = new Date(activeYear, activeMonth, 1);
+                let firstDayOfMonth = currentMonth.getDay(); // 0 (Dom) a 6 (Sáb)
+                if (firstDayOfMonth === 0) firstDayOfMonth = 7; // Ajuste: 0 (Domingo) para 7 se a semana começar em Domingo. 
+                const daysInMonth = new Date(activeYear, activeMonth + 1, 0).getDate();
+                
+                this.calendarEvents[activeUser] = this.calendarEvents[activeUser] || {};
+                const userEvents = this.calendarEvents[activeUser];
+
+                const daysOfWeek = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+
+                let html = `
+                    <div class="grid grid-cols-7 gap-1 text-center font-bold text-gray-400 mb-2">
+                        ${daysOfWeek.map(day => `<div class="p-2">${day}</div>`).join('')}
+                    </div>
+                    <div class="grid grid-cols-7 gap-1">
+                `;
+
+                // Subtrai 1 para considerar que a semana começa na segunda (1) e não no domingo (0)
+                const emptyStartCells = firstDayOfMonth - 1; 
+                
+                for (let i = 0; i < emptyStartCells; i++) {
+                    html += `<div class="p-2 bg-secondary-dark/50 rounded-lg text-gray-600"></div>`;
+                }
+
+                for (let day = 1; day <= daysInMonth; day++) {
+                    const dateStr = `${activeYear}-${String(activeMonth + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+                    const event = userEvents[dateStr] || '';
+                    
+                    const isCurrentYearMonth = activeMonth === today.getMonth() && activeYear === today.getFullYear();
+                    const isToday = day === today.getDate() && isCurrentYearMonth;
+
+                    const dayBg = isToday ? 'bg-accent/80 hover:bg-accent' : 'bg-card-dark hover:bg-secondary-dark';
+                    const eventClass = event ? 'border-2 border-accent ring-2 ring-accent' : '';
+                    const dayTextColor = isToday ? 'text-primary-dark font-black' : 'text-text-light';
+
+                    html += `
+                        <div onclick="NozesApp.openEventModal('${dateStr}')"
+                            class="calendar-day ${dayBg} ${eventClass} ${dayTextColor} p-2 h-20 rounded-lg cursor-pointer transition duration-150 flex flex-col justify-start items-start text-sm shadow-md overflow-hidden active:scale-[0.98]">
+                            <span class="${dayTextColor} font-bold mb-1">${day}</span>
+                            <p class="text-xs text-left truncate w-full ${isToday ? 'text-primary-dark/80 font-semibold' : 'text-gray-200'}">${event}</p>
+                        </div>
+                    `;
+                }
+
+                html += `</div>`;
+                container.innerHTML = html;
+            },
+
+            changeMonth(delta) {
+                let newMonth = this.state.activeMonth + delta;
+                let newYear = this.state.activeYear;
+
+                if (newMonth > 11) {
+                    newMonth = 0;
+                    newYear += 1;
+                } else if (newMonth < 0) {
+                    newMonth = 11;
+                    newYear -= 1;
+                }
+
+                // Mantém os limites de ano (para evitar datas absurdas, embora o controlo de UI tenha sido removido)
+                if (newYear < 2025 || newYear > 2050) {
+                    return;
+                }
+
+                this.state.activeMonth = newMonth;
+                this.state.activeYear = newYear;
+
+                this.render();
+            },
+
+
+            // --- Modal Universal Functions ---
+
+            // Abre o modal
+            openModal() {
+                const modal = document.getElementById('app-modal');
+                modal.classList.remove('hidden', 'opacity-0');
+                modal.classList.add('flex');
+                setTimeout(() => modal.classList.remove('opacity-0'), 10);
+                setTimeout(() => modal.querySelector('div').classList.remove('scale-95'), 10);
+            },
+            
+            // Esconde o modal e limpa o estado
+            hideModal() {
+                const modal = document.getElementById('app-modal');
+                modal.querySelector('div').classList.add('scale-95');
+                modal.classList.add('opacity-0');
+                
+                setTimeout(() => {
+                    modal.classList.add('hidden');
+                    // Limpar estado após fecho
+                    this.state.activeDate = null;
+                    this.state.tempModalAction = null;
+                    this.state.modalType = 'calendar'; 
+                    this.state.modalTargetUser = null; // NOVO: Limpa o utilizador alvo do modal
+                }, 300);
+            },
+            
+            // Executa a ação guardada no estado (para Confirmação e Input)
+            executeModalAction() {
+                if (this.state.modalType === 'input') {
+                    const input = document.getElementById('generic-input');
+                    const value = input.value.trim();
+                    if (this.state.tempModalAction) {
+                        this.state.tempModalAction(value);
+                    }
+                } else if (this.state.modalType === 'confirm' || this.state.modalType === 'acknowledge') {
+                    if (this.state.tempModalAction) {
+                        this.state.tempModalAction();
+                    }
+                }
+                this.hideModal();
+            },
+
+
+            // --- Modal de Confirmação Genérico ---
+            
+            showGenericModal(title, content, onConfirm, type = 'Confirm') {
+                this.state.tempModalAction = onConfirm;
+                this.state.modalType = (type === 'Confirm' ? 'confirm' : 'acknowledge');
+                
+                const modalContentArea = document.getElementById('modal-content-area');
+                
+                const confirmButtonClass = type === 'Confirm' ? 'bg-red-600 hover:bg-red-700' : 'bg-accent hover:bg-accent-hover';
+                const confirmButtonText = type === 'Confirm' ? 'Confirmar' : 'Entendido';
+
+                modalContentArea.innerHTML = `
+                    <h3 class="text-xl font-semibold ${type === 'Confirm' ? 'text-red-400' : 'text-accent'} mb-4">${title}</h3>
+                    <p class="text-gray-300 mb-6">${content}</p>
+                    <div class="flex justify-end mt-4 space-x-3">
+                        ${type === 'Confirm' ? `<button onclick="NozesApp.hideModal()" class="px-4 py-2 bg-gray-500 hover:bg-gray-600 rounded-lg text-text-light font-medium transition duration-200">Cancelar</button>` : ''}
+                        <button onclick="NozesApp.executeModalAction()" class="px-4 py-2 ${confirmButtonClass} rounded-lg text-text-light font-medium transition duration-200">${confirmButtonText}</button>
+                    </div>
+                `;
+                
+                this.openModal();
+            },
+            
+            // --- Modal de Input (para Subcategoria/Produto) ---
+            showInputModal(title, placeholder, onSaveCallback, currentValue = '', contextInfo = '') {
+                this.state.tempModalAction = onSaveCallback; 
+                this.state.modalType = 'input'; 
+
+                const modalContentArea = document.getElementById('modal-content-area');
+                
+                modalContentArea.innerHTML = `
+                    <h3 class="text-xl font-semibold text-accent mb-4">${title}</h3>
+                    ${contextInfo ? `<p class="text-sm text-gray-400 mb-3">${contextInfo}</p>` : ''}
+                    <textarea id="generic-input" rows="2" class="w-full bg-secondary-dark border border-gray-600 rounded-lg p-3 text-text-light focus:ring-accent focus:border-accent transition duration-200" placeholder="${placeholder}">${currentValue}</textarea>
+                    
+                    <div class="flex justify-end mt-4 space-x-3">
+                        <button onclick="NozesApp.hideModal()" class="px-4 py-2 bg-gray-500 hover:bg-gray-600 rounded-lg text-text-light font-medium transition duration-200">Cancelar</button>
+                        <button onclick="NozesApp.executeModalAction()" class="px-4 py-2 bg-success hover:bg-green-600 rounded-lg text-primary-dark font-medium transition duration-200">Guardar</button>
+                    </div>
+                `;
+                
+                this.openModal();
+                // Pequeno delay para garantir que o elemento existe
+                setTimeout(() => document.getElementById('generic-input')?.focus(), 50); 
+            },
+
+
+            // --- Modal de Edição de Evento do Calendário (Comportamento Original) ---
+
+            openEventModal(dateStr, user = null) {
+                // Determine the target user: provided user (for dashboard edit) or current calendar user
+                const targetUser = user || this.state.activeUser; 
+                
+                if (!targetUser) {
+                    this.showGenericModal('Erro', 'Não foi possível determinar o utilizador alvo para edição.', () => {}, 'Acknowledge');
+                    return; 
+                }
+
+                this.state.modalType = 'calendar';
+                this.state.modalTargetUser = targetUser; // Guarda o utilizador alvo
+                this.state.activeDate = dateStr;
+                
+                this.calendarEvents[targetUser] = this.calendarEvents[targetUser] || {};
+                const eventText = this.calendarEvents[targetUser][dateStr] || ''; 
+                
+                const dateParts = dateStr.split('-');
+                const formattedDate = `${dateParts[2]}/${dateParts[1]}/${dateParts[0]}`;
+
+                const modalContentArea = document.getElementById('modal-content-area');
+                modalContentArea.innerHTML = `
+                    <h3 id="modal-title" class="text-xl font-semibold text-accent mb-4">Evento para ${targetUser}</h3>
+                    <p id="modal-date" class="text-sm text-gray-300 mb-4">Dia: ${formattedDate}</p>
+                    <textarea id="event-input" rows="4" class="w-full bg-secondary-dark border border-gray-600 rounded-lg p-3 text-text-light focus:ring-accent focus:border-accent transition duration-200" placeholder="Descrição do evento...">${eventText}</textarea>
+                    <div class="flex justify-end mt-4 space-x-3">
+                        <button onclick="NozesApp.hideModal()" class="px-4 py-2 bg-gray-500 hover:bg-gray-600 rounded-lg text-text-light font-medium transition duration-200">Cancelar</button>
+                        <button onclick="NozesApp.saveEventFromModal()" class="px-4 py-2 bg-accent hover:bg-accent-hover rounded-lg text-primary-dark font-medium transition duration-200">Guardar</button>
+                    </div>
+                `;
+
+                this.openModal();
+                setTimeout(() => document.getElementById('event-input')?.focus(), 50); 
+            },
+
+            saveEventFromModal() {
+                // Utiliza modalTargetUser (se definido) ou volta para activeUser (se estiver no calendário)
+                const targetUser = this.state.modalTargetUser || this.state.activeUser; 
+                const { activeDate } = this.state;
+                const eventInput = document.getElementById('event-input');
+                const eventText = eventInput.value.trim();
+
+                if (!targetUser || !activeDate) return;
+                
+                this.calendarEvents[targetUser] = this.calendarEvents[targetUser] || {};
+
+                if (eventText) {
+                    this.calendarEvents[targetUser][activeDate] = eventText;
+                } else {
+                    delete this.calendarEvents[targetUser][activeDate];
+                }
+
+                this.saveData('nozes_calendar_events', this.calendarEvents);
+                
+                // Atualiza a vista atual (calendário ou dashboard)
+                if (this.state.currentView === 'calendar') {
+                    this.renderCalendarGrid();
+                } else if (this.state.currentView === 'dashboard') {
+                    this.render(); // Redesenha tudo para atualizar a secção de eventos
+                }
+                
+                this.hideModal();
+            },
+
+            // --- Shopping List (Lista de Compras) ---
+
+            setShoppingCategoryFilter(category) {
+                this.state.activeShoppingCategoryFilter = category;
+                this.render();
+            },
+
+            renderShoppingListView() {
+                const { activeShoppingCategoryFilter } = this.state;
+                
+                // 1. Filtragem da Lista
+                const filteredList = this.shoppingList
+                    .filter(item => {
+                        if (activeShoppingCategoryFilter === 'all') return true;
+                        return item.category === activeShoppingCategoryFilter; 
+                    })
+                    // Coloca os itens não concluídos primeiro
+                    .sort((a, b) => a.completed - b.completed); 
+                
+                // 2. Renderização dos Itens Filtrados
+                const listItems = filteredList.map(item => `
+                    <li id="item-${item.id}" class="flex items-center justify-between p-3 rounded-lg shadow ${item.completed ? 'bg-gray-600 line-through text-gray-400' : 'bg-secondary-dark hover:bg-card-dark'} transition duration-150">
+                        <div onclick="NozesApp.toggleShoppingItem(${item.id})" class="flex-1 cursor-pointer text-lg truncate flex flex-col">
+                            <span class="text-xs font-light text-gray-400 uppercase">${item.category || 'Geral'} / ${item.subcategory || 'Diversos'}</span>
+                            <!-- ALTERAÇÃO: Produto em cor clara (text-text-light) -->
+                            <span class="font-medium text-text-light">${item.text}</span>
+                        </div>
+                        <div class="flex items-center space-x-2">
+                            <button onclick="NozesApp.deleteShoppingItem(${item.id})" class="text-red-400 hover:text-red-500 p-1 rounded-full hover:bg-secondary-dark transition duration-150">
+                                <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm4 0a1 1 0 112 0v6a1 1 0 11-2 0V8z" clip-rule="evenodd"></path></svg>
+                            </button>
+                        </div>
+                    </li>
+                `).join('');
+
+                // 3. Opções do Seletor de Categoria
+                const categoryNames = this.categories.map(c => c.name);
+                
+                const filterOptions = `
+                    <option value="all">Todas as Categorias</option>
+                    ${categoryNames.map(cat => 
+                        `<option value="${cat}" ${cat === activeShoppingCategoryFilter ? 'selected' : ''}>${cat}</option>`
+                    ).join('')}
+                `;
+
+                return `
+                    <div class="max-w-2xl mx-auto space-y-6">
+                        <button onclick="NozesApp.setView('dashboard')" class="text-accent hover:text-accent-hover flex items-center mb-6">
+                            <svg class="w-5 h-5 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
+                            Voltar ao Dashboard
+                        </button>
+                        <h2 class="text-3xl font-bold text-accent">Lista de Compras</h2>
+                        
+                        <!-- NOVO: Filtro de Categoria -->
+                        <div class="w-full">
+                            <label for="category-filter" class="block text-sm font-medium text-gray-400 mb-1">Filtrar por Categoria</label>
+                            <select id="category-filter" onchange="NozesApp.setShoppingCategoryFilter(this.value)"
+                                class="w-full bg-secondary-dark border border-gray-600 rounded-lg p-3 text-text-light focus:ring-accent focus:border-accent transition duration-200">
+                                ${filterOptions}
+                            </select>
+                        </div>
+
+                        <!-- Formulário de Adição (Simplificado, apenas texto) -->
+                        <div class="bg-card-dark p-4 rounded-xl shadow-inner space-y-3">
+                            <h4 class="font-semibold text-lg text-text-light">Adicionar Item Manual (Geral/Diversos)</h4>
+                            
+                            <div class="flex space-x-2">
+                                <input type="text" id="new-item-input" placeholder="Nome do item..." class="flex-1 bg-secondary-dark border border-gray-600 rounded-lg p-3 text-text-light focus:ring-accent focus:border-accent" onkeydown="if(event.key === 'Enter') { NozesApp.addManualShoppingItem(); }">
+                                <button id="add-item-btn" onclick="NozesApp.addManualShoppingItem()" class="bg-accent hover:bg-accent-hover text-primary-dark font-semibold rounded-lg px-4 py-3 transition duration-200 shadow-md active:scale-95">Adicionar</button>
+                            </div>
+                            <p class="text-xs text-gray-400">Para adicionar itens de categorias específicas, use a secção Gestão de Produtos no Dashboard.</p>
+                        </div>
+
+                        <!-- Lista de Itens -->
+                        <ul class="space-y-3">
+                            ${filteredList.length > 0 ? listItems : '<li class="text-gray-400 text-center py-4">Não há itens nesta categoria.</li>'}
+                        </ul>
+                    </div>
+                `;
+            },
+
+            attachShoppingListListeners() {
+                // Mantido para compatibilidade, mas a adição agora é primariamente pelo dashboard
+                document.getElementById('add-item-btn')?.addEventListener('click', () => this.addManualShoppingItem());
+            },
+
+            addManualShoppingItem() {
+                const input = document.getElementById('new-item-input');
+                const text = input.value.trim();
+                
+                if (text) {
+                    this.addShoppingItemFromCategory('Geral', 'Diversos', text);
+                    input.value = '';
+                    // O render é chamado dentro de addShoppingItemFromCategory
+                }
+            },
+
+            toggleShoppingItem(id) {
+                const item = this.shoppingList.find(i => i.id === id);
+                if (item) {
+                    item.completed = !item.completed;
+                    this.saveData('nozes_shopping_list', this.shoppingList);
+                    this.render();
+                }
+            },
+
+            deleteShoppingItem(id) {
+                // A eliminação na lista de compras SÓ remove da lista, mantendo o produto intacto na gestão
+                this.shoppingList = this.shoppingList.filter(i => i.id !== id);
+                this.saveData('nozes_shopping_list', this.shoppingList);
+                this.render();
+            },
+            
+        };
+
+        // Inicializar a aplicação ao carregar a janela
+        window.onload = () => NozesApp.init();
+    </script>
+</body>
+</html>
